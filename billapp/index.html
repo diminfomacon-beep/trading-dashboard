@@ -213,6 +213,30 @@
       font-size: 0.85rem;
       margin-top: 6px;
     }
+    .auth-message {
+      color: #047857;
+      background: #ecfdf5;
+      border: 1px solid #a7f3d0;
+      border-radius: 8px;
+      padding: 8px 10px;
+      font-size: 0.85rem;
+      margin-top: 6px;
+    }
+    .forgot-password {
+      background: none;
+      border: none;
+      color: var(--primary);
+      cursor: pointer;
+      font-size: 0.9rem;
+      font-weight: 600;
+      padding: 6px 2px;
+      text-align: left;
+      text-decoration: underline;
+    }
+    .forgot-password:disabled {
+      cursor: wait;
+      opacity: 0.6;
+    }
     .user-bar {
       display: flex;
       justify-content: space-between;
@@ -256,6 +280,8 @@
         <button type="button" id="btn-login" style="flex: 1;">Log In</button>
         <button type="button" id="btn-signup" class="btn-secondary" style="flex: 1;">Sign Up</button>
       </div>
+      <button type="button" id="btn-forgot-password" class="forgot-password">Forgot password?</button>
+      <div id="auth-message" class="auth-message hidden" role="status"></div>
       <div id="auth-error" class="auth-error hidden"></div>
     </form>
   </div>
@@ -358,6 +384,7 @@
       getAuth, 
       signInWithEmailAndPassword, 
       createUserWithEmailAndPassword, 
+      sendPasswordResetEmail,
       signOut, 
       onAuthStateChanged 
     } from "https://www.gstatic.com/firebasejs/10.8.0/firebase-auth.js";
@@ -415,11 +442,13 @@
     const authCard = document.getElementById('auth-card');
     const appContent = document.getElementById('app-content');
     const authError = document.getElementById('auth-error');
+    const authMessage = document.getElementById('auth-message');
 
     document.getElementById('btn-login').addEventListener('click', async () => {
       const email = document.getElementById('auth-email').value;
       const password = document.getElementById('auth-password').value;
       authError.classList.add('hidden');
+      authMessage.classList.add('hidden');
       try {
         await signInWithEmailAndPassword(auth, email, password);
       } catch (err) {
@@ -432,11 +461,43 @@
       const email = document.getElementById('auth-email').value;
       const password = document.getElementById('auth-password').value;
       authError.classList.add('hidden');
+      authMessage.classList.add('hidden');
       try {
         await createUserWithEmailAndPassword(auth, email, password);
       } catch (err) {
         authError.textContent = err.message;
         authError.classList.remove('hidden');
+      }
+    });
+
+    document.getElementById('btn-forgot-password').addEventListener('click', async (event) => {
+      const emailInput = document.getElementById('auth-email');
+      const email = emailInput.value.trim();
+      authError.classList.add('hidden');
+      authMessage.classList.add('hidden');
+
+      if (!email) {
+        authError.textContent = 'Enter your account email above first, then tap Forgot password.';
+        authError.classList.remove('hidden');
+        emailInput.focus();
+        return;
+      }
+
+      const button = event.currentTarget;
+      button.disabled = true;
+      button.textContent = 'Sending reset email…';
+      try {
+        await sendPasswordResetEmail(auth, email);
+        authMessage.textContent = `If an account exists for ${email}, a password reset email is on its way. Check your inbox and spam folder. Resetting your password will not delete your bills.`;
+        authMessage.classList.remove('hidden');
+      } catch (err) {
+        authError.textContent = err.code === 'auth/invalid-email'
+          ? 'That email address does not look valid. Check it and try again.'
+          : 'The reset email could not be sent. Check the email address and try again.';
+        authError.classList.remove('hidden');
+      } finally {
+        button.disabled = false;
+        button.textContent = 'Forgot password?';
       }
     });
 
