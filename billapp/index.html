@@ -237,6 +237,26 @@
       cursor: wait;
       opacity: 0.6;
     }
+    .btn-google {
+      background: #ffffff;
+      color: #17312e;
+      border: 1px solid var(--border);
+      width: 100%;
+      padding: 10px;
+    }
+    .btn-google:disabled { cursor: wait; opacity: 0.6; }
+    .auth-note {
+      color: #64748b;
+      font-size: 0.8rem;
+      line-height: 1.35;
+    }
+    .link-google-bar {
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      font-size: 0.85rem;
+    }
+    .link-google-bar .btn-google { width: auto; }
     .user-bar {
       display: flex;
       justify-content: space-between;
@@ -281,6 +301,8 @@
         <button type="button" id="btn-signup" class="btn-secondary" style="flex: 1;">Sign Up</button>
       </div>
       <button type="button" id="btn-forgot-password" class="forgot-password">Forgot password?</button>
+      <button type="button" id="btn-google-login" class="btn-google">Sign in with Google</button>
+      <div class="auth-note">Only use Google sign-in <strong>after</strong> you have linked Google while logged in with your email on your other phone. Signing in with Google before linking creates a separate empty account — your bills would not be there.</div>
       <div id="auth-message" class="auth-message hidden" role="status"></div>
       <div id="auth-error" class="auth-error hidden"></div>
     </form>
@@ -293,6 +315,14 @@
     <div class="card user-bar no-print">
       <span>Logged in as: <strong id="user-email-display"></strong></span>
       <button id="btn-logout" class="btn-danger" style="padding: 4px 10px; font-size: 0.8rem;">Log Out</button>
+    </div>
+
+    <!-- Link Google to THIS account (same bills, no re-entering) -->
+    <div class="card link-google-bar no-print" id="link-google-card">
+      <div id="link-google-status">Link your Google account to this login, so you can sign in with Google on another phone and see these same bills. Do this while logged in here — do not sign up fresh with Google.</div>
+      <button type="button" id="btn-link-google" class="btn-google">Link Google account</button>
+      <div id="link-google-message" class="auth-message hidden" role="status"></div>
+      <div id="link-google-error" class="auth-error hidden"></div>
     </div>
 
     <!-- Collapsible Add Bill Card -->
@@ -380,13 +410,19 @@
   <!-- Firebase Modular SDKs -->
   <script type="module">
     import { initializeApp } from "https://www.gstatic.com/firebasejs/10.8.0/firebase-app.js";
-    import { 
-      getAuth, 
-      signInWithEmailAndPassword, 
-      createUserWithEmailAndPassword, 
+    import {
+      getAuth,
+      signInWithEmailAndPassword,
+      createUserWithEmailAndPassword,
       sendPasswordResetEmail,
-      signOut, 
-      onAuthStateChanged 
+      GoogleAuthProvider,
+      signInWithPopup,
+      signInWithRedirect,
+      linkWithPopup,
+      linkWithRedirect,
+      getRedirectResult,
+      signOut,
+      onAuthStateChanged
     } from "https://www.gstatic.com/firebasejs/10.8.0/firebase-auth.js";
     import { 
       getFirestore, 
@@ -493,11 +529,141 @@
       } catch (err) {
         authError.textContent = err.code === 'auth/invalid-email'
           ? 'That email address does not look valid. Check it and try again.'
-          : 'The reset email could not be sent. Check the email address and try again.';
+          : err.code === 'auth/too-many-requests'
+            ? 'Too many reset tries for now. Wait a while before tapping Forgot password again.'
+            : `The reset email could not be sent (${err.code || 'unknown error'}). Check the email address and try again.`;
         authError.classList.remove('hidden');
       } finally {
         button.disabled = false;
         button.textContent = 'Forgot password?';
+      }
+    });
+
+    // --- Google linking / sign-in ---
+    // Bills are tied to the account UID. Linking Google WHILE logged in
+    // attaches Google to that same UID, so both logins see the same bills.
+    // A fresh Google sign-in before linking would create a different UID
+    // with no bills, which is why the login button asks first.
+    function googleErrorText(err) {
+      switch (err && err.code) {
+        case 'auth/operation-not-allowed':
+          return 'Google sign-in is not turned on yet in Firebase. In Firebase Console: Authentication → Sign-in method → Google → Enable → Save. Then try again. Your bills are safe.';
+        case 'auth/unauthorized-domain':
+          return 'This website is not allowed for Google sign-in yet. In Firebase Console: Authentication → Settings → Authorized domains → Add domain: diminfomacon-beep.github.io. Then try again. Your bills are safe.';
+        case 'auth/credential-already-in-use':
+        case 'auth/email-already-in-use':
+          return 'That Google account is already tied to a different bill account, so it was not linked. Nothing changed and your bills here are safe. Do not sign up fresh — get help before trying a different Google account.';
+        case 'auth/account-exists-with-different-credential':
+          return 'An account already exists with that email using a different sign-in method. Log in the original way first, then use Link Google account while logged in.';
+        case 'auth/popup-closed-by-user':
+        case 'auth/cancelled-popup-request':
+          return 'The Google window was closed before finishing. Nothing changed — tap the button again when ready.';
+        case 'auth/network-request-failed':
+          return 'Network problem reaching Google/Firebase. Check your connection and try again. Your bills are safe.';
+        default:
+          return `Google sign-in did not finish (${(err && err.code) || 'unknown error'}). Nothing changed and your bills are safe.`;
+      }
+    }
+
+    function refreshGoogleLinkStatus(user) {
+      const btn = document.getElementById('btn-link-google');
+      const status = document.getElementById('link-google-status');
+      if (!btn || !status || !user) return;
+      const google = (user.providerData || []).find(p => p.providerId === 'google.com');
+      if (google) {
+        btn.disabled = true;
+        btn.textContent = '✓ Google linked';
+        status.textContent = `Google is linked to this account${google.email ? ' (' + google.email + ')' : ''}. You can now sign in with Google on another phone and see these same bills.`;
+      } else {
+        btn.disabled = false;
+        btn.textContent = 'Link Google account';
+        status.textContent = 'Link your Google account to this login, so you can sign in with Google on another phone and see these same bills. Do this while logged in here — do not sign up fresh with Google.';
+      }
+    }
+
+    document.getElementById('btn-link-google').addEventListener('click', async (event) => {
+      const msg = document.getElementById('link-google-message');
+      const errBox = document.getElementById('link-google-error');
+      msg.classList.add('hidden');
+      errBox.classList.add('hidden');
+      if (!auth.currentUser) {
+        errBox.textContent = 'Log in first, then link Google while logged in.';
+        errBox.classList.remove('hidden');
+        return;
+      }
+      const button = event.currentTarget;
+      button.disabled = true;
+      button.textContent = 'Opening Google…';
+      const provider = new GoogleAuthProvider();
+      try {
+        const result = await linkWithPopup(auth.currentUser, provider);
+        refreshGoogleLinkStatus(result.user);
+        msg.textContent = '✓ Google linked to this account. Now you can sign in with Google on your other phone and see these same bills — no re-entering.';
+        msg.classList.remove('hidden');
+      } catch (err) {
+        if (err && err.code === 'auth/popup-blocked') {
+          // Popup blocked (common on phones): fall back to redirect.
+          // On return, getRedirectResult below reports the outcome and
+          // onAuthStateChanged refreshes the linked status.
+          try {
+            await linkWithRedirect(auth.currentUser, provider);
+            return;
+          } catch (redirectErr) {
+            errBox.textContent = googleErrorText(redirectErr);
+            errBox.classList.remove('hidden');
+          }
+        } else {
+          errBox.textContent = googleErrorText(err);
+          errBox.classList.remove('hidden');
+        }
+        refreshGoogleLinkStatus(auth.currentUser);
+      }
+    });
+
+    document.getElementById('btn-google-login').addEventListener('click', async (event) => {
+      authError.classList.add('hidden');
+      authMessage.classList.add('hidden');
+      const ok = confirm('Have you already linked Google while logged in with your email on your other phone?\n\nTap OK only if you did that first. If not, tap Cancel — signing in with Google before linking creates a separate empty account and your bills will not be there.');
+      if (!ok) return;
+      const button = event.currentTarget;
+      button.disabled = true;
+      button.textContent = 'Opening Google…';
+      const provider = new GoogleAuthProvider();
+      try {
+        await signInWithPopup(auth, provider);
+      } catch (err) {
+        if (err && err.code === 'auth/popup-blocked') {
+          try {
+            await signInWithRedirect(auth, provider);
+            return;
+          } catch (redirectErr) {
+            authError.textContent = googleErrorText(redirectErr);
+            authError.classList.remove('hidden');
+          }
+        } else {
+          authError.textContent = googleErrorText(err);
+          authError.classList.remove('hidden');
+        }
+      } finally {
+        button.disabled = false;
+        button.textContent = 'Sign in with Google';
+      }
+    });
+
+    // Report the outcome if we came back from a redirect sign-in/link.
+    getRedirectResult(auth).then((result) => {
+      if (result && result.user) {
+        refreshGoogleLinkStatus(result.user);
+      }
+    }).catch((err) => {
+      const text = googleErrorText(err);
+      if (auth.currentUser) {
+        const errBox = document.getElementById('link-google-error');
+        errBox.textContent = text;
+        errBox.classList.remove('hidden');
+      } else {
+        authError.textContent = text;
+        authError.classList.remove('hidden');
       }
     });
 
@@ -510,6 +676,7 @@
       currentUser = user;
       if (user) {
         document.getElementById('user-email-display').textContent = user.email;
+        refreshGoogleLinkStatus(user);
         authCard.classList.add('hidden');
         appContent.classList.remove('hidden');
         listenToBills();
