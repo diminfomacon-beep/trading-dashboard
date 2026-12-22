@@ -512,8 +512,9 @@
         if (!bill.paid) {
           await updateDoc(doc(db, "bills", id), { paid: true, lastPaidDate: todayStr() });
         } else {
-          // Unchecking keeps lastPaidDate: it is still the last time it was paid.
-          await updateDoc(doc(db, "bills", id), { paid: false });
+          // Unchecking clears lastPaidDate so an accidental press can be reset.
+          // (Refresh/advance to next cycle still keeps it — see computeNextCycle.)
+          await updateDoc(doc(db, "bills", id), { paid: false, lastPaidDate: null });
         }
       }
     };
