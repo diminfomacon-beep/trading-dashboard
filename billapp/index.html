@@ -383,6 +383,7 @@
         <button id="btn-export-csv" class="btn-success" style="flex: 1; font-size: 0.8rem; padding: 6px;">📥 Export CSV</button>
         <button id="btn-print" class="btn-secondary" style="flex: 1; font-size: 0.8rem; padding: 6px;">𝓅 Print Bills</button>
       </div>
+      <div id="export-status" style="font-size: 0.85rem; text-align: center;"></div>
     </div>
 
     <!-- Bills Display -->
@@ -860,36 +861,79 @@
     });
 
     // Export & Print Functionality
-    document.getElementById('btn-export-csv').addEventListener('click', () => {
-      if (bills.length === 0) {
-        alert("No bill records to export.");
-        return;
+    // Phone-safe CSV export: Blob download (Android/desktop), share sheet
+    // on iPhone/iPad Safari (which ignores data: URI downloads), plus a
+    // visible tap-to-save link as fallback if an auto-download is blocked.
+    let lastExportUrl = null;
+    document.getElementById('btn-export-csv').addEventListener('click', async () => {
+      const status = document.getElementById('export-status');
+      try {
+        if (!bills || bills.length === 0) {
+          alert("No bill records to export.");
+          return;
+        }
+        const esc = v => '"' + String(v ?? "").replace(/"/g, '""') + '"';
+        const lines = ["Name,Due Date,Amount,Frequency,Paid Status,Last Paid Date,Partial Paid,Remaining"];
+        bills.forEach(b => {
+          const amount = Number(b.amount) || 0;
+          const partial = Number(b.partialPaid) || 0;
+          lines.push([
+            esc(b.name),
+            esc(b.dueDate),
+            amount.toFixed(2),
+            esc(b.frequency),
+            b.paid ? "Paid" : "Unpaid",
+            esc(b.lastPaidDate || ""),
+            partial ? partial.toFixed(2) : "",
+            b.paid ? "0.00" : Math.max(0, amount - partial).toFixed(2)
+          ].join(","));
+        });
+        const csv = "\uFEFF" + lines.join("\r\n") + "\r\n";
+        const filename = `bill_export_${new Date().toISOString().split('T')[0]}.csv`;
+        const blob = new Blob([csv], { type: "text/csv;charset=utf-8" });
+        if (lastExportUrl) URL.revokeObjectURL(lastExportUrl);
+        lastExportUrl = URL.createObjectURL(blob);
+
+        // Always show a real, tappable save link (a direct tap is never
+        // blocked the way a script-triggered download can be on phones).
+        status.innerHTML = "";
+        const saveLink = document.createElement("a");
+        saveLink.href = lastExportUrl;
+        saveLink.download = filename;
+        saveLink.textContent = "⬇️ Tap here to save " + filename;
+        saveLink.style.cssText = "display:inline-block;padding:8px 14px;border-radius:999px;background:#0f766e;color:#fff;font-weight:700;text-decoration:none;";
+        status.appendChild(saveLink);
+
+        const isIOS = /iPad|iPhone|iPod/.test(navigator.userAgent) ||
+          (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+        if (isIOS && navigator.canShare) {
+          const file = new File([blob], filename, { type: "text/csv" });
+          if (navigator.canShare({ files: [file] })) {
+            try {
+              await navigator.share({ files: [file], title: filename });
+              status.insertAdjacentHTML("beforeend",
+                '<div style="margin-top:6px;">✅ CSV ready — choose “Save to Files” in the share sheet.</div>');
+              return;
+            } catch (e) {
+              if (e && e.name === "AbortError") return; // she closed the sheet; link above still works
+              // fall through to the tap-to-save link
+            }
+          }
+        } else {
+          // Android / desktop: trigger the download directly.
+          const link = document.createElement("a");
+          link.href = lastExportUrl;
+          link.download = filename;
+          document.body.appendChild(link);
+          link.click();
+          link.remove();
+          status.insertAdjacentHTML("beforeend",
+            '<div style="margin-top:6px;">✅ Downloading… if nothing appears, tap the green button above.</div>');
+        }
+      } catch (err) {
+        console.error("Export CSV failed:", err);
+        status.textContent = "⚠️ Export hit a problem: " + (err && err.message ? err.message : err) + " — try again.";
       }
-
-      let csvContent = "data:text/csv;charset=utf-8,";
-      csvContent += "Name,Due Date,Amount,Frequency,Paid Status,Last Paid Date,Partial Paid,Remaining\n";
-
-      bills.forEach(b => {
-        const row = [
-          `"${b.name.replace(/"/g, '""')}"`,
-          b.dueDate,
-          b.amount.toFixed(2),
-          b.frequency,
-          b.paid ? "Paid" : "Unpaid",
-          b.lastPaidDate || "",
-          b.partialPaid ? Number(b.partialPaid).toFixed(2) : "",
-          b.paid ? "0.00" : Math.max(0, (Number(b.amount)||0) - (Number(b.partialPaid)||0)).toFixed(2)
-        ];
-        csvContent += row.join(",") + "\n";
-      });
-
-      const encodedUri = encodeURI(csvContent);
-      const link = document.createElement("a");
-      link.setAttribute("href", encodedUri);
-      link.setAttribute("download", `bill_export_${new Date().toISOString().split('T')[0]}.csv`);
-      document.body.appendChild(link);
-      link.click();
-      document.body.removeChild(link);
     });
 
     document.getElementById('btn-print').addEventListener('click', () => {
