@@ -961,11 +961,11 @@
 
     function isWithinTargetRange(dueDateStr) {
       if (!targetDate) return false;
-      const today = new Date();
-      today.setHours(0, 0, 0, 0);
       const target = new Date(targetDate + 'T23:59:59');
       const due = new Date(dueDateStr + 'T00:00:00');
-      return due >= today && due <= target;
+      // Overdue bills stay visible until paid: anything due on or before
+      // the filter date counts, even if its due date has already passed.
+      return due <= target;
     }
 
     function isWithin30Days(dueDateStr) {
